@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenCV Filter Studio</title>
+<meta name="claude:search" content="A browser camera app that applies OpenCV.js filters (grayscale, sepia, blur, edge detection, cartoon and more) to triangle or four-point regions of a live webcam feed, then saves the result as a PNG. Looks like dark, minimal camera software. Similar to a photo booth or camera filter tool.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+ <h1>OpenCV Filter Studio</h1>
+ <span><i class="dot" id="dot"></i><span id="cam">Starting</span></span>
+ <span class="sp"></span>
+ <select id="dev" aria-label="Camera" hidden></select>
+</header>
+<main>
+ <section class="stage">
+  <canvas id="out"></canvas>
+  <div id="msg">Loading OpenCV and starting camera</div>
+ </section>
+ <aside class="side">
+  <h2>Filter</h2>
+  <div class="strip" id="filters"></div>
+  <h2>Region shape</h2>
+  <div class="row"><button id="m3" class="on">Triangle</button><button id="m4">Quadrilateral</button></div>
+  <button id="selbtn">Select region</button>
+  <h2>Active regions</h2>
+  <ul id="regions"></ul>
+  <p class="empty" id="none">None yet. Pick a filter, turn on Select, then click the preview.</p>
+  <div id="cf" hidden>Remove all regions?<br><button id="cfy">Remove all</button><button id="cfn">Keep</button></div>
+  <button id="clear">Clear all</button>
+ </aside>
+</main>
+<footer class="bar">
+ <button class="cap" id="capbtn"><span class="ring"></span>Capture</button>
+ <span class="k"><b>V</b>select <b>C</b>capture <b>F</b>full <b>R</b>reset <b>Esc</b>cancel</span>
+ <span class="st" id="sF"></span><span class="st" id="sM"></span><span class="st" id="sS"></span><span class="st" id="sN"></span>
+</footer>
+<video id="v" muted playsinline style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+<script src="app.js"></script>
+</html>
