@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 const out=$('out'),video=$('v'),cap=document.createElement('canvas'),cx=cap.getContext('2d',{willReadFrequently:true});
-let T=[],filterId='grayscale',mode=3,sel=false,pend=[],regions=[],uid=0,cvOK=false,camOK=false,rendered=false,stream=null,dl=null;
+let T=[],filterId='grayscale',mode=3,sel=false,pend=[],shp=null,regions=[],uid=0,cvOK=false,camOK=false,rendered=false,stream=null,dl=null;
 
 /* ---- helpers (all Mats go in T and are freed every frame) ---- */
 const mk=()=>{const m=new cv.Mat();T.push(m);return m};
@@ -36,6 +36,14 @@ const fName=id=>FILTERS.find(f=>f[0]===id)[1];
 /* ---- regions ---- */
 function buildMask(rg,w,h){
  if(rg.mask)rg.mask.delete();
+ if(rg.mode==='oval'){
+  const cx=Math.round(rg.c.x*(w-1)),cy=Math.round(rg.c.y*(h-1)),rx=Math.max(1,Math.round(rg.rx*(w-1))),ry=Math.max(1,Math.round(rg.ry*(h-1)));
+  const em=cv.Mat.zeros(h,w,cv.CV_8UC1);
+  cv.ellipse(em,new cv.Point(cx,cy),new cv.Size(rx,ry),0,0,360,new cv.Scalar(255),-1,cv.LINE_8,0);
+  const x0=Math.max(0,cx-rx),y0=Math.max(0,cy-ry),x1=Math.min(w-1,cx+rx),y1=Math.min(h-1,cy+ry);
+  rg.rect={x:x0,y:y0,width:x1-x0+1,height:y1-y0+1};rg.mask=em;rg.mw=w;rg.mh=h;
+  return;
+ }
  const px=rg.pts.map(p=>[Math.round(p.x*(w-1)),Math.round(p.y*(h-1))]).flat();
  const pm=cv.matFromArray(rg.pts.length,1,cv.CV_32SC2,px),mv=new cv.MatVector();
  mv.push_back(pm);
@@ -105,47 +113,100 @@ function sampleThumbs(){
 }
 
 /* ---- coordinates: displayed point -> normalized frame position ---- */
-function toNorm(e){
+function frameRect(){
  const r=out.getBoundingClientRect(),s=Math.min(r.width/out.width,r.height/out.height),dw=out.width*s,dh=out.height*s;
- const x=(e.clientX-r.left-(r.width-dw)/2)/dw,y=(e.clientY-r.top-(r.height-dh)/2)/dh;
+ return {r,dw,dh,ox:(r.width-dw)/2,oy:(r.height-dh)/2};
+}
+function toNorm(e,clamp){
+ const f=frameRect(),x=(e.clientX-f.r.left-f.ox)/f.dw,y=(e.clientY-f.r.top-f.oy)/f.dh;
+ if(clamp)return {x:Math.min(1,Math.max(0,x)),y:Math.min(1,Math.max(0,y))};
  return x<0||x>1||y<0||y>1?null:{x,y};
 }
 out.addEventListener('pointerdown',e=>{
  if(!sel||!rendered||e.button>0)return;
  e.preventDefault();
  const p=toNorm(e);if(!p)return;
+ if(mode==='oval'||mode==='free'){
+  try{out.setPointerCapture(e.pointerId)}catch(_){}
+  shp=mode==='oval'?{kind:'oval',c:p,rx:0,ry:0,drag:true}:{kind:'free',pts:[p],drag:true};
+  ui();return;
+ }
  pend.push(p);
  if(pend.length===mode){regions.push({id:++uid,filter:filterId,mode,pts:pend,mask:null,rect:null,mw:0,mh:0});pend=[]}
  ui();
 });
 
+/* ---- oval / freehand: drag with left button, right-click release applies ---- */
+const ov=$('ov'),oc=ov.getContext('2d'),SHAPE={3:'Triangle',4:'Quad',oval:'Oval',free:'Freehand'};
+out.addEventListener('contextmenu',e=>e.preventDefault());
+out.addEventListener('pointermove',e=>{
+ if(!shp||!shp.drag)return;
+ const p=toNorm(e,true);
+ if(shp.kind==='oval'){shp.rx=Math.abs(p.x-shp.c.x);shp.ry=Math.abs(p.y-shp.c.y)}
+ else{const q=shp.pts[shp.pts.length-1];if(Math.hypot((p.x-q.x)*out.width,(p.y-q.y)*out.height)>2)shp.pts.push(p)}
+ drawOv();
+});
+out.addEventListener('pointerup',e=>{
+ if(!shp)return;
+ if(e.button===0&&shp.drag){shp.drag=false;if(e.pointerType==='touch')finishShape();else drawOv()}
+ else if(e.button===2&&!shp.drag){e.preventDefault();finishShape()}
+});
+out.addEventListener('pointercancel',()=>{if(shp&&shp.drag){shp.drag=false;drawOv()}});
+function finishShape(){
+ const s=shp;shp=null;
+ if(s&&s.kind==='oval'&&s.rx*out.width>=2&&s.ry*out.height>=2)regions.push({id:++uid,filter:filterId,mode:'oval',c:s.c,rx:s.rx,ry:s.ry,mask:null,rect:null,mw:0,mh:0});
+ else if(s&&s.kind==='free'&&s.pts.length>=3)regions.push({id:++uid,filter:filterId,mode:'free',pts:s.pts,mask:null,rect:null,mw:0,mh:0});
+ ui();
+}
+/* temporary dashed overlay: a separate canvas above the preview, never part of the frame or the PNG */
+function drawOv(){
+ const r=out.getBoundingClientRect(),d=window.devicePixelRatio||1,W=Math.round(r.width*d),H=Math.round(r.height*d);
+ if(ov.width!==W||ov.height!==H){ov.width=W;ov.height=H}
+ oc.setTransform(d,0,0,d,0,0);oc.clearRect(0,0,r.width,r.height);
+ if(!sel||!rendered)return;
+ const f=frameRect(),X=p=>f.ox+p.x*f.dw,Y=p=>f.oy+p.y*f.dh,poly=pts=>()=>pts.forEach((p,i)=>i?oc.lineTo(X(p),Y(p)):oc.moveTo(X(p),Y(p)));
+ let path=null;
+ if((mode===3||mode===4)&&pend.length)path=poly(pend);
+ else if(shp&&shp.kind==='oval')path=()=>oc.ellipse(X(shp.c),Y(shp.c),Math.max(.1,shp.rx*f.dw),Math.max(.1,shp.ry*f.dh),0,0,Math.PI*2);
+ else if(shp&&shp.kind==='free')path=poly(shp.pts);
+ if(!path)return;
+ [['rgba(0,0,0,.8)',2.5,0],['#fff',1.5,6]].forEach(([c,wd,off])=>{oc.beginPath();path();oc.setLineDash([6,6]);oc.lineDashOffset=off;oc.strokeStyle=c;oc.lineWidth=wd;oc.stroke()});
+ if(mode===3||mode===4){oc.setLineDash([]);oc.fillStyle='#fff';oc.strokeStyle='#000';oc.lineWidth=1;pend.forEach(p=>{oc.fillRect(X(p)-2.5,Y(p)-2.5,5,5);oc.strokeRect(X(p)-2.5,Y(p)-2.5,5,5)})}
+}
+if(window.ResizeObserver)new ResizeObserver(drawOv).observe(out);
+window.addEventListener('resize',drawOv);
+
 /* ---- UI state ---- */
-function setSel(on){sel=on;pend=[];ui()}
+function setSel(on){sel=on;pend=[];shp=null;ui()}
+function setMode(m){mode=m;pend=[];shp=null;ui()}
 function ui(){
  $('selbtn').classList.toggle('on',sel);
  $('selbtn').textContent=sel?'Selecting (click to stop)':'Select region';
  $('selbtn').setAttribute('aria-pressed',sel);
  out.classList.toggle('sel',sel);
- $('m3').classList.toggle('on',mode===3);$('m4').classList.toggle('on',mode===4);
+ $('m3').classList.toggle('on',mode===3);$('m4').classList.toggle('on',mode===4);$('mo').classList.toggle('on',mode==='oval');$('mf').classList.toggle('on',mode==='free');
  document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.id===filterId));
  $('sF').textContent='Filter: '+fName(filterId);
- $('sM').textContent='Shape: '+(mode===3?'triangle':'quadrilateral');
- $('sS').textContent=sel?'Select on: point '+(pend.length+1)+' of '+mode:'Select off';
+ $('sM').textContent='Shape: '+({3:'triangle',4:'quadrilateral',oval:'oval',free:'freehand'})[mode];
+ $('sS').textContent=sel?'Select on: '+((mode===3||mode===4)?'point '+(pend.length+1)+' of '+mode:(shp&&!shp.drag?'right-click to apply':mode==='oval'?'drag from centre':'hold and draw')):'Select off';
  $('sN').textContent=regions.length+(regions.length===1?' region':' regions');
  $('none').hidden=regions.length>0;$('clear').hidden=!regions.length;
- $('regions').innerHTML=regions.map(r=>'<li><span>'+fName(r.filter)+'</span><small>'+(r.mode===3?'Triangle':'Quad')+'</small><button data-rm="'+r.id+'" aria-label="Remove region">&times;</button></li>').join('');
+ $('regions').innerHTML=regions.map(r=>'<li><span>'+fName(r.filter)+'</span><small>'+SHAPE[r.mode]+'</small><button data-rm="'+r.id+'" aria-label="Remove region">&times;</button></li>').join('');
+ drawOv();
 }
 $('regions').addEventListener('click',e=>{
  const id=+e.target.dataset.rm;if(!id)return;
  regions=regions.filter(r=>{if(r.id===id)drop(r);return r.id!==id});ui();
 });
 $('filters').innerHTML=FILTERS.map(f=>'<button data-id="'+f[0]+'"><canvas data-c="'+f[0]+'" width="64" height="64"></canvas><span>'+f[1]+'</span></button>').join('');
-$('filters').addEventListener('click',e=>{const b=e.target.closest('button'),id=b&&b.dataset.id;if(id){filterId=id;pend=[];ui()}});
-$('m3').onclick=()=>{mode=3;pend=[];ui()};
-$('m4').onclick=()=>{mode=4;pend=[];ui()};
+$('filters').addEventListener('click',e=>{const b=e.target.closest('button'),id=b&&b.dataset.id;if(id){filterId=id;pend=[];shp=null;ui()}});
+$('m3').onclick=()=>setMode(3);
+$('m4').onclick=()=>setMode(4);
+$('mo').onclick=()=>setMode('oval');
+$('mf').onclick=()=>setMode('free');
 $('selbtn').onclick=()=>setSel(!sel);
 function askReset(){if(regions.length)$('cf').hidden=false}
-function resetAll(){regions.forEach(drop);regions=[];pend=[];$('cf').hidden=true;ui()}
+function resetAll(){regions.forEach(drop);regions=[];pend=[];shp=null;$('cf').hidden=true;ui()}
 $('clear').onclick=askReset;$('cfy').onclick=resetAll;$('cfn').onclick=()=>$('cf').hidden=true;
 
 function fs(){
@@ -175,7 +236,7 @@ document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();
  if(k==='v'&&!e.repeat)setSel(!sel);
  else if(k==='c'&&!e.repeat)capture();
- else if(k==='escape'){if(pend.length){pend=[];ui()}else if(!$('cf').hidden)$('cf').hidden=true}
+ else if(k==='escape'){if(pend.length||shp){pend=[];shp=null;ui()}else if(!$('cf').hidden)$('cf').hidden=true}
  else if(k==='f'&&!e.repeat)fs();
  else if(k==='r'&&!e.repeat)askReset();
 });

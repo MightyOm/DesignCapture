@@ -18,13 +18,14 @@
 <main>
  <section class="stage">
   <canvas id="out"></canvas>
+  <canvas id="ov"></canvas>
   <div id="msg">Loading OpenCV and starting camera</div>
  </section>
  <aside class="side">
   <h2>Filter</h2>
   <div class="strip" id="filters"></div>
   <h2>Region shape</h2>
-  <div class="row"><button id="m3" class="on">Triangle</button><button id="m4">Quadrilateral</button></div>
+  <div class="shapes"><button id="m3" class="on">Triangle</button><button id="m4">Quadrilateral</button><button id="mo">Oval</button><button id="mf">Freehand</button></div>
   <button id="selbtn">Select region</button>
   <h2>Active regions</h2>
   <ul id="regions"></ul>
